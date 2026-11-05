@@ -4,11 +4,20 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
+import argparse
 import base64
 
 from dcmanagerclient.commands.v1 import sw_update_manager
 from dcmanagerclient import exceptions
 from dcmanagerclient import utils
+
+
+def _comma_separated_list(value):
+    """Parse a comma-separated list, e.g. "infra_27.03.1, distcloud_27.03.1"."""
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    if not items:
+        raise argparse.ArgumentTypeError("At least one value is required")
+    return items
 
 
 class SwDeployManagerMixin:
@@ -22,6 +31,7 @@ class SwDeployManagerMixin:
         original_fmt_func = super()._get_format_function()
         columns, data = original_fmt_func(sw_update_strategy)
         release_id = ""
+        metapackages = ""
         snapshot = False
         rollback = False
         delete_option = None
@@ -29,6 +39,9 @@ class SwDeployManagerMixin:
         kube_upgrade = None
         if sw_update_strategy and sw_update_strategy.extra_args:
             release_id = sw_update_strategy.extra_args.get("release_id")
+            metapackages = ", ".join(
+                sw_update_strategy.extra_args.get("metapackage_overrides") or []
+            )
             snapshot = sw_update_strategy.extra_args.get("snapshot")
             rollback = sw_update_strategy.extra_args.get("rollback")
             kube_upgrade = sw_update_strategy.extra_args.get("kube_upgrade", "")
@@ -45,6 +58,7 @@ class SwDeployManagerMixin:
 
         extra_columns = (
             "release_id",
+            "metapackages",
             "snapshot",
             "rollback",
             "delete_option",
@@ -53,6 +67,7 @@ class SwDeployManagerMixin:
         )
         extra_data = (
             release_id,
+            metapackages,
             snapshot,
             rollback,
             delete_option,
@@ -85,7 +100,6 @@ class CreateSwDeployStrategy(
 ):
     """Create a software deploy strategy."""
 
-    RELEASE_ID_ERROR_MSG = "The --release-id is required to create a deploy strategy."
     WITH_PRESTAGE_ERROR_MSG = (
         "--sysadmin-password can only be used with --with-prestage"
     )
@@ -102,12 +116,14 @@ class CreateSwDeployStrategy(
 
     ROLLBACK_ERROR_MSG = (
         "Option --rollback cannot be used with any of the following options: "
-        "--release-id, --cleanup, --with-prestage or --kube-upgrade."
+        "--release-id, --metapackage-overrides, --pre-upgrade-deploy, "
+        "--cleanup, --with-prestage or --kube-upgrade."
     )
 
     CLEANUP_ERROR_MSG = (
         "Option --cleanup cannot be used with any of the following options: "
-        "--release-id, --with-prestage or --kube-upgrade."
+        "--release-id, --metapackage-overrides, --pre-upgrade-deploy, "
+        "--with-prestage or --kube-upgrade."
     )
 
     WITH_DELETE_DEPRECATION_MSG = (
@@ -126,7 +142,33 @@ class CreateSwDeployStrategy(
         self.add_argument(
             "--release-id",
             required=False,
-            help="The release ID to be deployed.",
+            help=(
+                "The release ID to be deployed. If not specified, the release "
+                "deployed on the System Controller is used."
+            ),
+        )
+
+        # A comma-separated list instead of nargs="+", so the positional
+        # cloud_name is not taken as a metapackage when it follows the list
+        self.add_argument(
+            "--metapackage-overrides",
+            required=False,
+            type=_comma_separated_list,
+            metavar="METAPACKAGE_RELEASE[,METAPACKAGE_RELEASE...]",
+            help=(
+                "Comma-separated list of metapackage releases overriding the "
+                "metapackages of the release ID."
+            ),
+        )
+
+        self.add_argument(
+            "--pre-upgrade-deploy",
+            required=False,
+            action="store_true",
+            help=(
+                "Deploy the metapackages in the pre-upgrade-deploy section of "
+                "the release ID. Only applicable to major releases."
+            ),
         )
 
         self.add_argument(
@@ -210,6 +252,8 @@ class CreateSwDeployStrategy(
     def process_custom_params(self, parsed_args, kwargs_dict):
         """Updates kwargs dictionary from parsed_args for patching"""
         release_id = parsed_args.release_id
+        metapackage_overrides = parsed_args.metapackage_overrides
+        pre_upgrade_deploy = parsed_args.pre_upgrade_deploy
         snapshot = parsed_args.snapshot
         rollback = parsed_args.rollback
         delete_flag = parsed_args.delete
@@ -236,23 +280,34 @@ class CreateSwDeployStrategy(
         if sysadmin_password and not with_prestage:
             raise exceptions.DCManagerClientException(self.WITH_PRESTAGE_ERROR_MSG)
 
-        if not release_id and not (rollback or cleanup):
-            raise exceptions.DCManagerClientException(self.RELEASE_ID_ERROR_MSG)
-
         if snapshot and (rollback or cleanup):
             raise exceptions.DCManagerClientException(self.SNAPSHOT_ERROR_MSG)
 
         if delete_flag and (rollback or cleanup):
             raise exceptions.DCManagerClientException(self.DELETE_ERROR_MSG)
 
-        if rollback and (release_id or cleanup or with_prestage or kube_upgrade):
+        deploy_options = (
+            release_id,
+            metapackage_overrides,
+            pre_upgrade_deploy,
+            with_prestage,
+            kube_upgrade,
+        )
+
+        if rollback and (cleanup or any(deploy_options)):
             raise exceptions.DCManagerClientException(self.ROLLBACK_ERROR_MSG)
 
-        if cleanup and (release_id or with_prestage or kube_upgrade):
+        if cleanup and any(deploy_options):
             raise exceptions.DCManagerClientException(self.CLEANUP_ERROR_MSG)
 
         if release_id:
             kwargs_dict["release_id"] = release_id
+
+        if metapackage_overrides:
+            kwargs_dict["metapackage_overrides"] = metapackage_overrides
+
+        if pre_upgrade_deploy:
+            kwargs_dict["pre_upgrade_deploy"] = pre_upgrade_deploy
 
         if with_prestage:
             # Prompt the user for the subcloud's password if it isn't provided
