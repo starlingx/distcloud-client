@@ -37,6 +37,7 @@ from dcmanagerclient.commands.v1 import kube_rootca_update_manager as krum
 from dcmanagerclient.commands.v1 import kube_upgrade_manager as kupm
 from dcmanagerclient.commands.v1 import peer_group_association_manager as pgam
 from dcmanagerclient.commands.v1 import phased_subcloud_deploy_manager as psdm
+from dcmanagerclient.commands.v1 import software_manager as swm
 from dcmanagerclient.commands.v1 import subcloud_backup_manager as sbm
 from dcmanagerclient.commands.v1 import subcloud_deploy_manager as sdm
 from dcmanagerclient.commands.v1 import subcloud_group_manager as gm
@@ -624,6 +625,7 @@ class DCManagerShell(app.App):
             "kube_upgrade_manager": self.client.kube_upgrade_manager,
             "peer_group_association_manager": peer_group_association_manager,
             "phased_subcloud_deploy_manager": phased_subcloud_deploy_manager,
+            "software_manager": self.client.software_manager,
             "strategy_step_manager": self.client.strategy_step_manager,
             "subcloud_backup_manager": self.client.subcloud_backup_manager,
             "subcloud_deploy_manager": self.client.subcloud_deploy_manager,
@@ -716,6 +718,7 @@ class DCManagerShell(app.App):
             "prestage-strategy create": spr.CreateSwPrestageStrategy,
             "prestage-strategy delete": spr.DeleteSwPrestageStrategy,
             "prestage-strategy show": spr.ShowSwPrestageStrategy,
+            "software upload": swm.SoftwareUpload,
             "strategy-step list": swum.ListSwUpdateStrategyStep,
             "strategy-step show": swum.ShowSwUpdateStrategyStep,
             "strategy-config delete": suom.DeleteSwUpdateOptions,

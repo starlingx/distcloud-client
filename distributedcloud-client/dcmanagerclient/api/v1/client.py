@@ -38,6 +38,7 @@ from dcmanagerclient.api.v1.peer_group_association_manager import (
 from dcmanagerclient.api.v1.phased_subcloud_deploy_manager import (
     PhasedSubcloudDeployManager,
 )
+from dcmanagerclient.api.v1.software_manager import SoftwareManager
 from dcmanagerclient.api.v1.strategy_step_manager import StrategyStepManager
 from dcmanagerclient.api.v1.subcloud_backup_manager import SubcloudBackupManager
 from dcmanagerclient.api.v1.subcloud_deploy_manager import SubcloudDeployManager
@@ -159,6 +160,7 @@ class Client:
         )
         self.subcloud_backup_manager = SubcloudBackupManager(self.http_client)
         self.subcloud_deploy_manager = SubcloudDeployManager(self.http_client)
+        self.software_manager = SoftwareManager(self.http_client)
         self.system_peer_manager = SystemPeerManager(
             self.http_client, self.subcloud_peer_group_manager
         )
