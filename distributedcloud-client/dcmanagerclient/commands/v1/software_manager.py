@@ -47,6 +47,14 @@ def _validate_filenames(paths):
             f"Duplicate file names: {', '.join(duplicates)}"
         )
 
+    # The dc-vault index separates its fields with spaces
+    with_whitespace = [name for name in filenames if any(c.isspace() for c in name)]
+    if with_whitespace:
+        raise exceptions.DCManagerClientException(
+            f"File names cannot contain spaces: {', '.join(with_whitespace)}. "
+            "Rename the files before uploading them"
+        )
+
     unsupported = [
         name
         for name in filenames

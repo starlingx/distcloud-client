@@ -84,6 +84,13 @@ class TestCLISoftwareManagerV1(base.BaseCommandTest):
             [patch, other_patch], "Duplicate file names: starlingx-27.03.1.patch"
         )
 
+    def test_software_upload_file_name_with_space(self):
+        patch = self._create_file("starlingx-27.03.1 (1).patch")
+
+        self._assert_rejected(
+            [patch], "File names cannot contain spaces: starlingx-27.03.1 (1).patch"
+        )
+
     def test_software_upload_local_names_are_checked(self):
         # The names are checked even if the files are on the active controller
         self._assert_rejected(
