@@ -20,9 +20,9 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
         super().setUp()
 
         # Increase results_length due to extra_args fields.
-        # This includes release_id, snapshot, rollback, delete_option,
-        # with_prestage and kube_upgrade
-        self.results_length += 6
+        # This includes release_id, metapackages, snapshot, rollback,
+        # delete_option, with_prestage and kube_upgrade
+        self.results_length += 7
 
         self.sw_update_manager = self.app.client_manager.sw_deploy_manager
         self.create_command = cli_cmd.CreateSwDeployStrategy
@@ -39,6 +39,8 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
         delete=False,
         cleanup=False,
         kube_upgrade=None,
+        metapackage_overrides=None,
+        pre_upgrade_deploy=False,
     ):
         """Base method to create a software deploy strategy."""
         # Prepare mixin attributes
@@ -50,6 +52,8 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
             strategy_type=expected_strategy_type,
             extra_args={
                 "release_id": release_id,
+                "metapackage_overrides": metapackage_overrides or [],
+                "pre_upgrade_deploy": pre_upgrade_deploy,
                 "snapshot": snapshot,
                 "rollback": rollback,
                 "delete": delete,
@@ -76,6 +80,10 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
             values.append("--cleanup")
         if kube_upgrade:
             values.extend(["--kube-upgrade", kube_upgrade])
+        if pre_upgrade_deploy:
+            values.append("--pre-upgrade-deploy")
+        if metapackage_overrides:
+            values.extend(["--metapackage-overrides", ",".join(metapackage_overrides)])
         fields, results = self.call(self.create_command, values)
 
         # Results is a tuple of expected length
@@ -86,6 +94,7 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
         # - max parallel subclouds
         # - stop on failure
         # - release_id
+        # - metapackages
         # - snapshot
         # - rollback
         # - delete
@@ -97,6 +106,10 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
         self.assertEqual(results[0], expected_strategy_type)
         self.assertEqual(fields[failure_index + 1], "release_id")
         self.assertEqual(results[failure_index + 1], release_id)
+        self.assertEqual(fields[failure_index + 2], "metapackages")
+        self.assertEqual(
+            results[failure_index + 2], ", ".join(metapackage_overrides or [])
+        )
 
         # Verify the manager was called with correct parameters
         manager_to_test.create_sw_update_strategy.assert_called_once()
@@ -108,6 +121,12 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
         self.assertEqual(call_kwargs.get("cleanup", False), cleanup)
         if kube_upgrade:
             self.assertEqual(call_kwargs.get("kube_upgrade"), kube_upgrade)
+        self.assertEqual(
+            call_kwargs.get("metapackage_overrides"), metapackage_overrides
+        )
+        self.assertEqual(
+            call_kwargs.get("pre_upgrade_deploy", False), pre_upgrade_deploy
+        )
 
     def base_create_strategy_failure(
         self,
@@ -120,6 +139,8 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
         kube_upgrade=None,
         cleanup=False,
         with_prestage=False,
+        metapackage_overrides=None,
+        pre_upgrade_deploy=False,
     ):
         """Base method to test failure in creating a software deploy strategy."""
 
@@ -146,6 +167,10 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
             values.extend(["--sysadmin-password", sysadmin_password])
         if kube_upgrade:
             values.extend(["--kube-upgrade", kube_upgrade])
+        if metapackage_overrides:
+            values.extend(["--metapackage-overrides", ",".join(metapackage_overrides)])
+        if pre_upgrade_deploy:
+            values.append("--pre-upgrade-deploy")
 
         # invoke the backend method for the CLI.
         # Returns a tuple of field descriptions, and a second tuple of values
@@ -181,8 +206,98 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
         self.base_create_strategy_successful(rollback=True)
 
     def test_create_strategy_without_release_id(self):
-        """Test deploy strategy cannot created without release_id"""
-        self.base_create_strategy_failure(self.create_command.RELEASE_ID_ERROR_MSG)
+        """Test deploy strategy created without release_id
+
+        The API uses the release deployed on the System Controller.
+        """
+        self.base_create_strategy_successful()
+
+        call_kwargs = self.sw_update_manager.create_sw_update_strategy.call_args[1]
+        self.assertNotIn("release_id", call_kwargs)
+
+    def test_create_strategy_with_metapackage_overrides(self):
+        """Test deploy strategy created with metapackage overrides"""
+        self.base_create_strategy_successful(
+            release_id=RELEASE_ID,
+            metapackage_overrides=["infra_10.01.200", "distcloud_10.01.200"],
+        )
+
+    def test_create_strategy_with_metapackage_overrides_before_subcloud(self):
+        """The subcloud after the overrides is not taken as a metapackage"""
+        manager_to_test = self.sw_update_manager
+        manager_to_test.create_sw_update_strategy.return_value = utils.make_strategy(
+            strategy_type=manager_to_test.update_type,
+            extra_args={
+                "release_id": RELEASE_ID,
+                "metapackage_overrides": ["infra_10.01.200", "distcloud_10.01.200"],
+            },
+        )
+
+        self.call(
+            self.create_command,
+            [
+                "--release-id",
+                RELEASE_ID,
+                "--metapackage-overrides",
+                "infra_10.01.200, distcloud_10.01.200",
+                "subcloud1",
+            ],
+        )
+
+        call_kwargs = manager_to_test.create_sw_update_strategy.call_args[1]
+        self.assertEqual("subcloud1", call_kwargs.get("cloud_name"))
+        self.assertEqual(
+            ["infra_10.01.200", "distcloud_10.01.200"],
+            call_kwargs.get("metapackage_overrides"),
+        )
+
+    def test_create_strategy_with_empty_metapackage_overrides(self):
+        """An empty list of metapackage overrides is rejected"""
+        self.assertRaises(
+            SystemExit,
+            self.call,
+            self.create_command,
+            ["subcloud1", "--metapackage-overrides", " , "],
+        )
+        self.sw_update_manager.create_sw_update_strategy.assert_not_called()
+
+    def test_create_strategy_with_pre_upgrade_deploy(self):
+        """Test deploy strategy created with pre_upgrade_deploy"""
+        self.base_create_strategy_successful(
+            release_id=RELEASE_ID, pre_upgrade_deploy=True
+        )
+
+    def test_create_strategy_with_rollback_and_pre_upgrade_deploy(self):
+        """Test deploy strategy cannot created with rollback and pre_upgrade_deploy"""
+        self.base_create_strategy_failure(
+            self.create_command.ROLLBACK_ERROR_MSG,
+            rollback=True,
+            pre_upgrade_deploy=True,
+        )
+
+    def test_create_strategy_with_cleanup_and_pre_upgrade_deploy(self):
+        """Test deploy strategy cannot created with cleanup and pre_upgrade_deploy"""
+        self.base_create_strategy_failure(
+            self.create_command.CLEANUP_ERROR_MSG,
+            cleanup=True,
+            pre_upgrade_deploy=True,
+        )
+
+    def test_create_strategy_with_rollback_and_metapackage_overrides(self):
+        """Test deploy strategy cannot created with rollback and overrides"""
+        self.base_create_strategy_failure(
+            self.create_command.ROLLBACK_ERROR_MSG,
+            rollback=True,
+            metapackage_overrides=["infra_10.01.200"],
+        )
+
+    def test_create_strategy_with_cleanup_and_metapackage_overrides(self):
+        """Test deploy strategy cannot created with cleanup and overrides"""
+        self.base_create_strategy_failure(
+            self.create_command.CLEANUP_ERROR_MSG,
+            cleanup=True,
+            metapackage_overrides=["infra_10.01.200"],
+        )
 
     def test_create_strategy_with_snapshot_and_rollback(self):
         """Test deploy strategy cannot created with snapshot and rollback"""
@@ -332,6 +447,30 @@ class TestSwDeployStrategy(UpdateStrategyMixin, base.BaseCommandTest):
         fields, results = self.call(self.show_command)
         delete_option_index = fields.index("delete_option")
         self.assertEqual(results[delete_option_index], "cleanup")
+
+    def test_show_strategy_with_metapackage_overrides(self):
+        """Test show displays the metapackage overrides as metapackages"""
+        manager_to_test = self.sw_update_manager
+        strategy = utils.make_strategy(
+            strategy_type=manager_to_test.update_type,
+            extra_args={
+                "release_id": RELEASE_ID,
+                "metapackage_overrides": ["infra_10.01.200", "distcloud_10.01.200"],
+                "snapshot": False,
+                "rollback": False,
+                "delete": False,
+                "with_prestage": False,
+                "kube_upgrade": "",
+            },
+        )
+        manager_to_test.update_sw_strategy_detail.return_value = strategy
+
+        fields, results = self.call(self.show_command)
+        self.assertEqual(results[fields.index("release_id")], RELEASE_ID)
+        self.assertEqual(
+            results[fields.index("metapackages")],
+            "infra_10.01.200, distcloud_10.01.200",
+        )
 
     def test_show_strategy_with_kube_upgrade(self):
         """Test show displays kube_upgrade field correctly"""

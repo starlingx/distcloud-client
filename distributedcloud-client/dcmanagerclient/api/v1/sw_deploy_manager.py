@@ -19,6 +19,8 @@ class SwDeployManager(SwUpdateManager):
                 "delete",
                 "kube_upgrade",
                 "release_id",
+                "metapackage_overrides",
+                "pre_upgrade_deploy",
                 "rollback",
                 "snapshot",
                 "sysadmin_password",
