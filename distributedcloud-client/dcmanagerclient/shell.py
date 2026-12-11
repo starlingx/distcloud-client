@@ -718,6 +718,7 @@ class DCManagerShell(app.App):
             "prestage-strategy create": spr.CreateSwPrestageStrategy,
             "prestage-strategy delete": spr.DeleteSwPrestageStrategy,
             "prestage-strategy show": spr.ShowSwPrestageStrategy,
+            "software list": swm.SoftwareList,
             "software upload": swm.SoftwareUpload,
             "strategy-step list": swum.ListSwUpdateStrategyStep,
             "strategy-step show": swum.ShowSwUpdateStrategyStep,

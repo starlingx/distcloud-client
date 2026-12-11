@@ -17,7 +17,7 @@ UPLOAD_EXTENSIONS = (ISO_EXTENSION, SIG_EXTENSION, PATCH_EXTENSION)
 
 
 def _format(software_file=None):
-    columns = ("file", "release_id", "sw_version", "type", "sig")
+    columns = ("file", "release_id", "sw_version", "type", "sig", "RR")
 
     if software_file:
         data = (
@@ -26,6 +26,23 @@ def _format(software_file=None):
             software_file.sw_version,
             software_file.type,
             software_file.sig,
+            software_file.reboot_required,
+        )
+    else:
+        data = (tuple("<none>" for _ in range(len(columns))),)
+
+    return columns, data
+
+
+def _list_format(software_file=None):
+    # The sw_version is the version of the release_id
+    columns = ("release_id", "type", "RR")
+
+    if software_file:
+        data = (
+            software_file.release_id,
+            software_file.type,
+            software_file.reboot_required,
         )
     else:
         data = (tuple("<none>" for _ in range(len(columns))),)
@@ -136,4 +153,34 @@ class SoftwareUpload(base.DCManagerLister):
             )
         except Exception as exc:
             error_msg = "Unable to upload the software release files"
+            return utils.raise_client_exception(error_msg, exc)
+
+
+class SoftwareList(base.DCManagerLister):
+    """List the ISO and .patch files of the dc-vault, sorted by sw_version.
+
+    The files are listed from the dc-vault index of each major release,
+    with their release and whether they require a reboot (RR).
+    """
+
+    def _get_format_function(self):
+        return _list_format
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+
+        self.add_argument(
+            "--release",
+            metavar="<YY.MM>",
+            required=False,
+            help="Major release to list. All by default.",
+        )
+        return parser
+
+    def _get_resources(self, parsed_args):
+        software_manager = self.app.client_manager.software_manager
+        try:
+            return software_manager.software_list(parsed_args.release)
+        except Exception as exc:
+            error_msg = "Unable to list the software release files"
             return utils.raise_client_exception(error_msg, exc)

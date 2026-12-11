@@ -7,6 +7,7 @@
 import contextlib
 import json
 import os
+from urllib import parse
 
 from requests_toolbelt import MultipartEncoder
 
@@ -19,12 +20,15 @@ BASE_URL = "/software/"
 class SoftwareFile(base.Resource):
     resource_name = "software"
 
-    def __init__(self, file, release_id, sw_version, file_type, sig):
+    def __init__(
+        self, file, release_id, sw_version, file_type, sig, reboot_required=None
+    ):
         self.file = file
         self.release_id = release_id
         self.sw_version = sw_version
         self.type = file_type
         self.sig = sig
+        self.reboot_required = reboot_required
 
 
 class SoftwareManager(base.ResourceManager):
@@ -38,12 +42,26 @@ class SoftwareManager(base.ResourceManager):
                 entry.get("sw_version"),
                 entry.get("type"),
                 entry.get("sig"),
+                entry.get("reboot_required"),
             )
             for entry in json_object.get("files", [])
         ]
 
     def _post(self, body, headers):
         resp = self.http_client.post(BASE_URL, body, headers=headers)
+        if resp.status_code != 200:
+            self._raise_api_exception(resp)
+        return self._process_json_response(get_json(resp))
+
+    def software_list(self, release=None):
+        """List the release files of the dc-vault.
+
+        :param release: major release (YY.MM) to list, or None for all
+        """
+        url = BASE_URL
+        if release:
+            url += "?" + parse.urlencode({"release": release})
+        resp = self.http_client.get(url)
         if resp.status_code != 200:
             self._raise_api_exception(resp)
         return self._process_json_response(get_json(resp))

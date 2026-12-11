@@ -13,6 +13,7 @@ import mock
 
 from dcmanagerclient.api.v1 import software_manager as swm
 from dcmanagerclient.commands.v1 import software_manager
+from dcmanagerclient.exceptions import APIException
 from dcmanagerclient.exceptions import DCManagerClientException
 from dcmanagerclient.tests import base
 
@@ -22,9 +23,10 @@ ISO_FILE = swm.SoftwareFile(
     "27.03.0",
     "ga-iso",
     "starlingx-27.03.0.sig",
+    "Y",
 )
 PATCH_FILE = swm.SoftwareFile(
-    "starlingx-27.03.1.patch", "starlingx-27.03.1", "27.03.1", "patch", "-"
+    "starlingx-27.03.1.patch", "starlingx-27.03.1", "27.03.1", "patch", "-", "N"
 )
 
 
@@ -108,7 +110,7 @@ class TestCLISoftwareManagerV1(base.BaseCommandTest):
 
         self.client.software_upload.assert_called_once_with([iso, sig], local=False)
         self.assertEqual(
-            ("file", "release_id", "sw_version", "type", "sig"), actual_call[0]
+            ("file", "release_id", "sw_version", "type", "sig", "RR"), actual_call[0]
         )
         self.assertEqual(
             [
@@ -118,6 +120,7 @@ class TestCLISoftwareManagerV1(base.BaseCommandTest):
                     "27.03.0",
                     "ga-iso",
                     "starlingx-27.03.0.sig",
+                    "Y",
                 ),
                 (
                     "starlingx-27.03.1.patch",
@@ -125,6 +128,7 @@ class TestCLISoftwareManagerV1(base.BaseCommandTest):
                     "27.03.1",
                     "patch",
                     "-",
+                    "N",
                 ),
             ],
             actual_call[1],
@@ -168,6 +172,56 @@ class TestCLISoftwareManagerV1(base.BaseCommandTest):
         self.assertIn("upload rule error", str(exception))
         self.assertIn("Unable to upload the software release files", str(exception))
 
+    def test_software_list(self):
+        self.client.software_list.return_value = [ISO_FILE, PATCH_FILE]
+
+        actual_call = self.call(software_manager.SoftwareList)
+
+        self.client.software_list.assert_called_once_with(None)
+        self.assertEqual(("release_id", "type", "RR"), actual_call[0])
+        self.assertEqual(
+            [
+                (
+                    "starlingx-27.03.0",
+                    "ga-iso",
+                    "Y",
+                ),
+                (
+                    "starlingx-27.03.1",
+                    "patch",
+                    "N",
+                ),
+            ],
+            actual_call[1],
+        )
+
+    def test_software_list_release(self):
+        self.client.software_list.return_value = [PATCH_FILE]
+
+        self.call(software_manager.SoftwareList, app_args=["--release", "27.03"])
+
+        self.client.software_list.assert_called_once_with("27.03")
+
+    def test_software_list_empty(self):
+        self.client.software_list.return_value = []
+
+        actual_call = self.call(software_manager.SoftwareList)
+
+        self.assertEqual((("<none>",) * 3,), actual_call[1])
+
+    def test_software_list_api_error(self):
+        self.client.software_list.side_effect = Exception("invalid release")
+
+        exception = self.assertRaises(
+            DCManagerClientException,
+            self.call,
+            software_manager.SoftwareList,
+            app_args=["--release", "27"],
+        )
+
+        self.assertIn("invalid release", str(exception))
+        self.assertIn("Unable to list the software release files", str(exception))
+
 
 class TestSoftwareManager(base.BaseClientTest):
     def setUp(self):
@@ -185,7 +239,33 @@ class TestSoftwareManager(base.BaseClientTest):
                             "sw_version": "27.03.1",
                             "type": "patch",
                             "sig": "-",
+                            "reboot_required": "N",
                         }
+                    ]
+                }
+            ),
+        )
+        self.http_client.get.return_value = base.FakeResponse(
+            200,
+            json.dumps(
+                {
+                    "files": [
+                        {
+                            "file": "starlingx-27.03.0.iso",
+                            "release_id": "starlingx-27.03.0",
+                            "sw_version": "27.03.0",
+                            "type": "ga-iso",
+                            "sig": "starlingx-27.03.0.sig",
+                            "reboot_required": "Y",
+                        },
+                        {
+                            "file": "starlingx-27.03.1.patch",
+                            "release_id": "starlingx-27.03.1",
+                            "sw_version": "27.03.1",
+                            "type": "patch",
+                            "sig": "-",
+                            "reboot_required": "N",
+                        },
                     ]
                 }
             ),
@@ -196,6 +276,7 @@ class TestSoftwareManager(base.BaseClientTest):
         self.assertEqual("starlingx-27.03.1.patch", result[0].file)
         self.assertEqual("starlingx-27.03.1", result[0].release_id)
         self.assertEqual("patch", result[0].type)
+        self.assertEqual("N", result[0].reboot_required)
 
     def test_software_upload_local(self):
         result = self.manager.software_upload(
@@ -227,3 +308,32 @@ class TestSoftwareManager(base.BaseClientTest):
             [("file", "starlingx-27.03.1.patch")],
             [(name, value[0]) for name, value in body.fields],
         )
+
+    def _assert_list_result(self, result):
+        self.assertEqual(
+            [("starlingx-27.03.0", "ga-iso", "Y"), ("starlingx-27.03.1", "patch", "N")],
+            [(f.release_id, f.type, f.reboot_required) for f in result],
+        )
+
+    def test_software_list(self):
+        result = self.manager.software_list()
+
+        self._assert_list_result(result)
+        self.http_client.get.assert_called_once_with(swm.BASE_URL)
+
+    def test_software_list_release(self):
+        result = self.manager.software_list("27.03")
+
+        self._assert_list_result(result)
+        self.http_client.get.assert_called_once_with(swm.BASE_URL + "?release=27.03")
+
+    def test_software_list_api_error(self):
+        self.http_client.get.return_value = base.FakeResponse(
+            400,
+            b"<html><body><h1>400 Bad Request</h1>"
+            b"Invalid release 27, expected a major release (YY.MM)</body></html>",
+        )
+
+        exception = self.assertRaises(APIException, self.manager.software_list, "27")
+
+        self.assertIn("Invalid release 27", str(exception))
